@@ -74,15 +74,32 @@ const money = (value) => new Intl.NumberFormat("en-US", { style: "currency", cur
 const recordById = (id) => state.records.find((record) => record.id === id);
 const referralById = (id) => state.referrals.find((referral) => referral.id === id);
 
+async function requestJson(path, options = {}) {
+  const response = await fetch(path, options);
+  const contentType = response.headers.get("content-type") || "";
+  const status = `HTTP ${response.status}`;
+  if (!/^application\/(?:[a-z0-9!#$&^_.+-]+\+)?json(?:\s*;|$)/i.test(contentType)) {
+    throw new Error(`The API at ${path} returned a non-JSON response (${status}). Start the app with npm run dev and open its server URL; if deployed, check the API routing and server logs.`);
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(`The API at ${path} returned invalid JSON (${status}). Check the server logs.`);
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error(`The API at ${path} returned an unexpected response (${status}).`);
+  }
+  if (!response.ok) throw new Error(data.message || data.error || `Request failed (${status}).`);
+  return data;
+}
+
 async function call(path, body) {
-  const response = await fetch(path, {
+  return requestJson(path, {
     method: body ? "POST" : "GET",
     headers: { "content-type": "application/json", "x-bhi-role": role },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.message || data.error || "Request failed");
-  return data;
 }
 
 function go(next, id = "") {
@@ -324,8 +341,7 @@ function showGate(view) {
 async function openLogin() {
   gateMessage = "";
   if (!access) {
-    const response = await fetch("/api/access");
-    access = await response.json();
+    access = await requestJson("/api/access");
   }
   showGate("login");
 }
@@ -483,16 +499,12 @@ document.addEventListener("submit", (event) => {
   const form = event.target;
   const data = Object.fromEntries(new FormData(form));
   if (form.id === "loginForm") {
-    fetch("/api/session", {
+    requestJson("/api/session", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: data.name, role: data.role, accessCode: data.accessCode }),
     })
-      .then(async (response) => {
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.message || "Sign-in failed.");
-        return enterWorkspace(body);
-      })
+      .then((body) => enterWorkspace(body))
       .catch((error) => {
         gateMessage = error.message;
         showGate("login");
